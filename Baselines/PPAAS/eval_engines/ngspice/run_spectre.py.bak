@@ -1,0 +1,310 @@
+import numpy as np
+import os
+import sys
+sys.path.append(os.getenv("A2WARE_HOME") + "/Auxi")
+import adc_eval
+import pyspectre.functional as ps
+import shutil
+import time
+
+def first_cross(xs, ys, th=0, direc='fall'):
+    find_flag = True
+    if direc == 'fall':
+        try:
+            ib = ys[(ys.shift(1) > th) & (ys <= th)].index[0]
+            ia = ib - 1
+        except Exception as e:
+            #print(ys[:20])
+            #print(ys[-20:])
+            print(direc, th)
+            print("in first_cross", repr(e), flush=True)
+            find_flag = False
+    elif direc == 'rise':
+        try:
+            ib = ys[(ys.shift(1) < th) & (ys >= th)].index[0]
+            ia = ib - 1
+        except Exception as e:
+            #print(ys[:20])
+            #print(ys[-20:])
+            print(direc, th)
+            print("in first_cross", repr(e), flush=True)
+            find_flag = False
+    else:
+        raise NotImplementedError("The 'direc' flag must be 'fall' or 'rise'")
+    if find_flag:
+        xa = xs[ia]
+        xb = xs[ib]
+        ya = ys[ia]
+        yb = ys[ib]
+        #ya + (p - xa) / (xb - xa) * (yb - ya) = th
+        return (th - ya) / (yb - ya) * (xb - xa) + xa, ib
+    else:
+        return 'fail', None
+
+class run_spectre:
+
+    def __init__(self, path=None, netlist='GBO_auxi3/GBO_ideal.scs', *args, **kwargs):
+        print("init run_spectre")
+        if path is None:
+            self.path = os.getenv("A2WARE_HOME") + "/Baselines/PPAAS/eval_engines/ngspice/ngspice_inputs/netlist"
+        else:
+            self.path = path
+        self.netlist = netlist
+        print("path to netlist:", self.path + "/"+ self.netlist, flush=True)
+
+        self.reset_cnt = 100
+        self.cnt = 0
+        self.session = None
+        self.reset_session()
+
+    def reset_session(self):
+        print("reset run_spectre")
+        if self.session is not None:
+            ps.stop_session(self.session)
+        self.session  = ps.start_session(self.path + "/" + self.netlist, includes=None, timeout=300, additional_spectre_args=["+aps"])
+        #self.session  = ps.start_session(self.path + "/" + self.netlist, log_path=f"{os.getenv('A2WARE_HOME')}/Benchmarks/run_spectre.log",includes=None, timeout=300, additional_spectre_args=["+aps"])
+        analyses = ps.list_analyses(self.session)
+        print("analyses:", analyses, flush=True)
+
+    def __call__(self, fpath):
+        self.cnt += 1
+        if self.cnt >= self.reset_cnt:
+            if os.path.exists(self.session.raw_file):
+                print("remove", self.session.raw_file,flush=True)
+                os.remove(self.session.raw_file)
+            if os.path.exists(self.session.raw_file+".psf"):
+                print("remove", self.session.raw_file+".psf",flush=True)
+                shutil.rmtree(self.session.raw_file+".psf")
+            if os.path.exists(self.session.raw_file[:-4]):
+                print("remove", self.session.raw_file[:-4],flush=True)
+                shutil.rmtree(self.session.raw_file[:-4])
+            if os.path.exists(self.session.raw_file[:-4]+".log"):
+                print("remove", self.session.raw_file[:-4]+".log",flush=True)
+                os.remove(self.session.raw_file[:-4]+".log")
+            self.cnt = 0
+            self.reset_session()
+
+        with open(fpath, 'r') as handler:
+            lines = handler.readlines()
+        #print("fpath:", fpath)
+        #print("lines:", lines, flush=True)
+        param_dict = {}
+        for line in lines:
+            if line.startswith(".param"): # Include monteSeed
+                temp_str = line.strip().split()[-1]
+                x_name, x_str = temp_str.split("=")
+                param_dict[x_name] = float(x_str)
+
+        # Set netlist parameters
+        #print("param_dict:", param_dict, flush=True)
+        start_time = time.time()
+        # With sampling=lds, mc1.seed does not choose the Monte Carlo point;
+        # firstrun does.  Keep monteSeed as a circuit parameter and do not
+        # override the analysis seed.
+        if not ps.set_parameters_compound(
+                self.session, param_dict, ignore_missing=True):
+            self.reset_session()
+            raise RuntimeError(
+                f"Failed to set parameters for {self.session.net_file}")
+        end_time = time.time()
+        print("set parameter time:", end_time-start_time)
+        # Simulate
+        try:
+            start_time = time.time()
+            #results  = ps.run_all(self.session)
+            results  = ps.run_analysis(self.session, "mc1")
+            end_time = time.time()
+            print("run analysis time:", end_time-start_time, flush=True)
+
+            #start_time = time.time()
+            #open(self.session.raw_file, "wb").close()
+            #end_time = time.time()
+            #print("clear raw time", end_time-start_time, flush=True)
+        except Exception as e:
+            print(repr(e))
+            print("set results to []", flush=True)
+            results = []
+        #print("results:", results, flush=True)
+
+        # Measure
+        if "GBO" in self.netlist:
+            if len(results):
+                results_list = list(results.values())
+                dc_results = results_list[0]
+                ac_results = results_list[1]
+                tran_results = results_list[2]
+
+                power = dc_results["I13:1"][0] * 2.5
+                #print("power:", power)
+
+                gains = 20 * np.log10(np.abs(ac_results["VOUTD"]))
+                phases = np.angle(ac_results["VOUTD"])
+                phases = np.degrees(np.unwrap(phases))
+                #print("phases unwrapped deg")
+                #print(phases[:20])
+                #print(phases[-20:])
+                freqs = np.abs(ac_results["freq"])
+                index_1 = (freqs - 1.).abs().idxmin()
+                gain = gains[index_1]
+                #print("first 10 gains:", gains[:10])
+                #print("last 10 gains:", gains[-10:])
+                gbw, index_2 = first_cross(freqs, gains)
+                #print("gbw:", gbw)
+                #print("index_2:", index_2)
+                if index_2 is not None:
+                    pmt = phases[index_2-1] + (gbw - freqs[index_2-1]) / (freqs[index_2] - freqs[index_2-1]) * (phases[index_2] - phases[index_2-1])
+                    pm0 = phases[0]
+                    pm = 180 - (pm0 - pmt)
+                    print(pm0)
+                    print(pmt)
+                    print(pm,flush=True)
+                else:
+                    pm = 'fail'
+                #print("gain:", gain)
+                #print("gbw:", gbw)
+                #print("pm:", pm)
+                #plt.plot(freqs, gains)
+                #plt.xscale("log")
+                #plt.show()
+
+                vouts = tran_results["VOUTD"]
+                ts = tran_results["time"]
+                t1, i1 = first_cross(ts.copy(), vouts, th=-1, direc='rise')
+                t2, i2 = first_cross(ts.copy(), vouts, th=1, direc='rise')
+                t3, i3 = first_cross(ts.copy(), vouts, th=1, direc='fall')
+                t4, i4 = first_cross(ts.copy(), vouts, th=-1, direc='fall')
+                if (i1 is not None) and (i2 is not None):
+                    srr = 2e-6 / (t2 - t1)
+                else:
+                    srr = 'fail'
+                if (i3 is not None) and (i4 is not None):
+                    srf = 2e-6 / (t4 - t3)
+                else:
+                    srf = 'fail'
+
+                if srr == 'fail' or srf == 'fail':
+                    sr = 'fail'
+                else:
+                    sr = (srr + srf) / 2
+                #print("srr:", srr)
+                #print("srf:", srf)
+            else:
+                power = 'fail'
+                gain = 'fail'
+                gbw = 'fail'
+                pm = 'fail'
+                sr = 'fail'
+            result_path = "/".join(fpath.split('/')[:-1])
+            if not os.path.exists(result_path):
+                print("result_path not exist, makedirs", flush=True)
+                os.makedirs(result_path, exist_ok=True)
+            # outdir = self.session.raw_file.split(".")[0]
+            # if os.path.exists(outdir+"/spectre.dc"):
+            #     shutil.copy(outdir+"/spectre.dc", result_path+"/spectre.dc")
+            with open(result_path+"/result", 'w') as handler:
+                print(f"power = {power}", file=handler)
+                print(f"gain = {gain}", file=handler)
+                print(f"gbw = {gbw}", file=handler)
+                print(f"pm = {pm}", file=handler)
+                print(f"sr = {sr}", file=handler)
+
+        elif "SH" in self.netlist:
+            if len(results):
+                results_list = list(results.values())
+                dc_results = results_list[0]
+                tran_results = results_list[1]
+
+                zpower = - dc_results["V0:p"][0] * 2.5
+                print("zpower:", zpower)
+
+                outs = tran_results["VOUT1"] - tran_results["VOUT2"]
+                ts = tran_results["time"]
+                numPoints = 256
+                tsample = 20e-9
+                analogs = []
+                for i in range(numPoints):
+                    timePoint = 189e-9 + tsample * i
+                    #index = ts[ts==timePoint].index
+                    index = (ts - timePoint).abs().idxmin()
+                    #print("timePoint:", timePoint, flush=True)
+                    #print("timeSample:", ts[index], flush=True)
+                    #print("index:", index, flush=True)
+                    v_val = outs[index]
+                    analogs.append(v_val)
+                _, _, stats = adc_eval.spectrum.analyze( 
+                                analogs, 
+                                numPoints, 
+                                fs = 1/tsample,
+                                #dr = 1,
+                                harmonics = 10, 
+                                leak = 2,
+                                window = 'blackman',
+                                no_plot = True,
+                                yaxis = 'power',
+                                single_sided = True,
+                                fscale = "MHz"
+                              )
+                zsinad = stats['sndr']['dBc']
+                #enob_py=stats['enob']['bits']
+                print("zsinad:", zsinad)
+                #print("enob_py:", enob_py, flush=True)
+            else:
+                zpower = 'fail'
+                zsinad = 'fail'
+            result_path = "/".join(fpath.split('/')[:-1])
+            if not os.path.exists(result_path):
+                print("result_path not exist, makedirs", flush=True)
+                os.makedirs(result_path, exist_ok=True)
+            with open(result_path+"/result", 'w') as handler:
+                print(f"zpower = {zpower}", file=handler)
+                print(f"zsinad = {zsinad}", file=handler)
+        elif "PreAmp" in self.netlist:
+            if len(results) == 3:
+                results_list = list(results.values())
+                dc_results = results_list[0]
+                ac_results = results_list[1]
+                noise_results = results_list[2]
+
+                vos = np.abs(dc_results["back1"][0] - dc_results["back2"][0])
+                power = - dc_results["V0:p"][0] * 1.2
+                #print("power:", power)
+
+                vout_diff = ac_results["net05"] - ac_results["net04"]
+                gains = 20 * np.log10(np.abs(vout_diff))
+                freqs = np.abs(ac_results["freq"])
+                index_1 = (freqs - 1.).abs().idxmin()
+                gain = gains[index_1]
+                gbw, index_2 = first_cross(freqs, gains)
+                #print("gain:", gain)
+                #print("gbw:", gbw)
+                #print("pm:", pm)
+                #plt.plot(freqs, gains)
+                #plt.xscale("log")
+                #plt.show()
+
+                vouts = noise_results
+                irn = np.sqrt(np.trapz(noise_results["in"] ** 2, noise_results["freq"]))
+            else:
+                vos = 'fail'
+                power = 'fail'
+                gain = 'fail'
+                gbw = 'fail'
+                irn = 'fail'
+            result_path = "/".join(fpath.split('/')[:-1])
+            if not os.path.exists(result_path):
+                print("result_path not exist, makedirs", flush=True)
+                os.makedirs(result_path, exist_ok=True)
+            with open(result_path+"/result", 'w') as handler:
+                print(f"vos = {vos}", file=handler)
+                print(f"power = {power}", file=handler)
+                print(f"gain = {gain}", file=handler)
+                print(f"gbw = {gbw}", file=handler)
+                print(f"irn = {irn}", file=handler)
+        else:
+            raise NotImplementedError()
+
+        return "done"
+
+    def close(self):
+        ps.stop_session(self.session)
+                

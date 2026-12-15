@@ -1,0 +1,15 @@
+exp_name = "ckt_loop_gbo"
+func_names = [
+  "gbo_test_500-20",
+]
+func_sleep = 10
+num_objs = 5
+
+exp_seed = 50
+repetition = 100
+algorithms = [["mpycma", "mturbo_at", "mpybobyqa"]]
+num_worker_lists = [[4,4,2]]
+togethers = [true]
+budget_factors = [10]
+pareto_file = "/export/home/liwangzhen/Research/parallelOpt_asy/demo_ckt_moo/pareto_rand.txt"
+#inits_file = "/export/home/liwangzhen/Research/parallelOpt_asy/demo_ckt_moo/inits_rand.pkl"

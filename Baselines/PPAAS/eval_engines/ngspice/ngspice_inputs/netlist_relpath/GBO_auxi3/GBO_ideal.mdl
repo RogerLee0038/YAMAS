@@ -1,0 +1,22 @@
+// Bind to the Monte Carlo family datasets already present in the PSF raw
+// directory.  The escaped '-' is required in an MDL measurement alias name.
+alias measurement mc1_dcOp\-montecarlo {
+    run dcOp
+
+    export real supply_current = I(I13:1)
+}
+
+alias measurement mc1_tran\-montecarlo {
+    run tran
+
+    real srr_t1 = cross(sig=V(VOUTD),n=1,dir='rise,thresh=-1)
+    real srr_t2 = cross(sig=V(VOUTD),n=1,dir='rise,thresh=1)
+    real srf_t1 = cross(sig=V(VOUTD),n=1,dir='fall,thresh=1)
+    real srf_t2 = cross(sig=V(VOUTD),n=1,dir='fall,thresh=-1)
+    real srr = 2/(srr_t2-srr_t1)*1e-6
+    real srf = 2/(srf_t2-srf_t1)*1e-6
+    export real sr = (srr+srf)/2
+}
+
+run mc1_dcOp\-montecarlo
+run mc1_tran\-montecarlo

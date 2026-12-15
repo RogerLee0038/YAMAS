@@ -1,0 +1,17 @@
+// STB writes the loop-gain waveform and its scalar margin information into
+// separate Monte Carlo family datasets.
+alias measurement mc1_stbDM\-montecarlo {
+    run stbDM
+
+    export real gain = db(mc1_stbDM:loopGain)@1
+}
+
+alias measurement mc1_stbDM_margin\-montecarlo {
+    run stbDM
+
+    export real gbw = phaseMarginFreq
+    export real pm = phaseMargin
+}
+
+run mc1_stbDM\-montecarlo
+run mc1_stbDM_margin\-montecarlo

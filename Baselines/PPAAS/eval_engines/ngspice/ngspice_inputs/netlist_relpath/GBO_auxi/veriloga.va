@@ -1,0 +1,12 @@
+// VerilogA for boostGain, CMFB_ideal, veriloga
+
+`include "constants.vams"
+`include "disciplines.vams"
+
+module CMFB_ideal(VOUTN, VOUTP, VBIAS, VCMFB, VCOM);
+     inout VOUTN, VOUTP, VBIAS, VCMFB, VCOM;
+     electrical VOUTN, VOUTP, VBIAS, VCMFB, VCOM;
+     analog begin
+     V(VCMFB)<+(2*V(VBIAS)+100*(V(VOUTP)+V(VOUTN)-2*V(VCOM)))/2;
+     end
+endmodule

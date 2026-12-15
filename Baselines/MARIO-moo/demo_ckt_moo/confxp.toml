@@ -1,0 +1,24 @@
+exp_name = "func_dtlz"
+#exp_name = "ckt_cma"
+#exp_name = "ckt_ldo"
+func_names = [
+  "dtlz3",
+  #"cascode_miller_opamp_gf180_1000",
+  #"ldo_cont_sky130_800",
+]
+func_sleep = 10
+num_objs = 6
+#num_objs = 6
+#num_objs = 9
+exp_seed = 5
+repetition = 150
+#repetition = 150
+#repetition = 250
+algorithms = [["mpycma", "mturbo_at", "mpybobyqa"]]
+num_worker_lists = [[4, 4, 2]]
+togethers = [true]
+budget_factors = [10]
+#budget_factors = [8]
+#budget_factors = [6]
+pareto_file = "/home/roger/Research/YAMAS/Baselines/MARIO-moo/demo_ckt_moo/pareto_rand.txt"
+inits_file = "/home/roger/Research/YAMAS/Baselines/MARIO-moo/demo_ckt_moo/inits_rand.pkl"

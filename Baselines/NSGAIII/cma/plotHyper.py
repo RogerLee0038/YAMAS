@@ -1,0 +1,69 @@
+import numpy as np
+from pymoo.indicators.hv import Hypervolume
+from pymoo.util.nds.fast_non_dominated_sort import fast_non_dominated_sort
+import pickle
+import matplotlib
+from matplotlib import pyplot as plt
+from tqdm import tqdm
+import os
+cpu_lim = 2
+os.environ ['OMP_NUM_THREADS'] = str(cpu_lim)
+os.environ ['OPENBLAS_NUM_THREADS'] = str(cpu_lim)
+os.environ ['MKL_NUM_THREADS'] = str(cpu_lim)  
+os.environ ['VECLIB_MAXIMUM_THREADS'] = str(cpu_lim)
+os.environ ['NUMEXPR_NUM_THREADS'] = str(cpu_lim)
+from datetime import datetime
+
+with open("time.txt") as handler:
+    start_timestamp = float(handler.readlines()[0].split()[-1])
+    start_time = datetime.fromtimestamp(start_timestamp)
+    print("start time", start_time)
+all_data = np.loadtxt("paretoFcma.txt")
+times = all_data[:,0]
+sims = all_data[:,1]
+F_all = all_data[:,2:]
+print(F_all)
+approx_ideal = np.array([-1.e+04,  1.e-03, -1.e+02,  1.e-07, -10.e+06, -2.e+00])
+approx_nadir = np.array([-1.e+03,  1.e-02, -1.e+01,  1.e-06, -1e+06, -2.e-01])
+print(approx_ideal<approx_nadir)
+F_all = np.clip(F_all, approx_ideal, approx_nadir)
+
+metric = Hypervolume(ref_point= np.array([1.1]*6),
+                     norm_ref_point=False,
+                     zero_to_one=True,
+                     ideal=approx_ideal,
+                     nadir=approx_nadir)
+
+hv1 = []
+times_x = []
+sims_x = []
+current_pareto = []
+for i in tqdm(range(1,len(F_all),100)):
+    new_pareto_indice = fast_non_dominated_sort(F_all[i:i+100])[0]
+    new_pareto = F_all[np.array(new_pareto_indice)+i]
+    print("len current_pareto", len(current_pareto))
+    if not len(current_pareto):
+        current_pareto = new_pareto
+    else:
+        current_pareto = np.vstack([current_pareto, new_pareto])
+    current_pareto = current_pareto[fast_non_dominated_sort(current_pareto)[0]]
+    print("len current_pareto", len(current_pareto))
+    timestamp = times[i]
+    current_time = datetime.fromtimestamp(timestamp)
+    print("current time", current_time)
+    delta_time = current_time - start_time
+    print("delta time", delta_time)
+    current_hv = metric.do(current_pareto)
+    print("current hv", current_hv)
+    hv1.append(current_hv)
+    sims_x.append(sims[i])
+#hv2 = [metric.do(_F) for _F in hist_F2]
+
+plt.figure(figsize=(7, 5))
+plt.plot(sims_x, hv1,  color='blue', lw=0.7, label="NSGAIII")
+#plt.plot(range(len(hist_F2)), hv2,  color='red', lw=0.7, label="HiMOSS")
+plt.title("Convergence")
+plt.xlabel("Iterations")
+plt.ylabel("Hypervolume")
+plt.legend()
+plt.show()
